@@ -47,12 +47,7 @@ import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
 import { runSubprocess } from "./executor";
 import { AgentOutputManager } from "./output-manager";
 import { mapWithConcurrencyLimit, Semaphore } from "./parallel";
-import {
-  cleanupPendleIsolation,
-  ensurePendleIsolation,
-  isPendleAvailable,
-  pendleNote,
-} from "./pendle";
+import { cleanupPendleIsolation, ensurePendleIsolation } from "./pendle";
 import { renderResult, renderCall as renderTaskCall } from "./render";
 import { repairTaskParams } from "./repair-args";
 import { getTaskSimpleModeCapabilities, type TaskSimpleMode } from "./simple-mode";
@@ -1087,6 +1082,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				let isolationHandle: IsolationHandle | undefined;
 				try {
 					let isolationDir: string;
+					let taskBaseline: WorktreeBaseline | undefined;
 
 					if (isPendle) {
 						// Pendle isolation: delegate to pendle task CLI
@@ -1096,7 +1092,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						if (!repoRoot || !baseline) {
 							throw new Error("Isolated task execution not initialized.");
 						}
-						const taskBaseline = structuredClone(baseline);
+						taskBaseline = structuredClone(baseline);
 
 						isolationHandle = await ensureIsolation(repoRoot, task.id, preferredIsolationBackend);
 						isolationDir = isolationHandle.mergedDir;
@@ -1147,7 +1143,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						parentTelemetry: this.session.getTelemetry?.(),
 						parentEvalSessionId,
 					});
-					if (mergeMode === "branch" && result.exitCode === 0) {
+					if (!isPendle && mergeMode === "branch" && result.exitCode === 0) {
 						try {
 							const commitMsg =
 								commitStyle === "ai" && this.session.modelRegistry
@@ -1180,7 +1176,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 							return { ...result, error: `Merge failed: ${msg}` };
 						}
 					}
-					if (result.exitCode === 0) {
+					if (!isPendle && result.exitCode === 0) {
 						try {
 							const delta = await captureDeltaPatch(isolationDir, taskBaseline);
 							const patchPath = path.join(effectiveArtifactsDir, `${task.id}.patch`);
