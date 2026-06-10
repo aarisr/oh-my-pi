@@ -247,6 +247,7 @@ export type TaskIsolationMode =
 	| "projfs"
 	| "block-clone"
 	| "rcopy"
+	| "pendle"
 	// Legacy values, accepted for back-compat with pre-PAL settings files.
 	| "worktree"
 	| "fuse-overlay"
@@ -282,6 +283,8 @@ export function parseIsolationMode(mode: TaskIsolationMode): IsoBackendKind | un
 		case "rcopy":
 		case "worktree":
 			return IsoBackendKind.Rcopy;
+		case "pendle":
+			return undefined; // handled separately — skipped by isPendle guard
 	}
 }
 

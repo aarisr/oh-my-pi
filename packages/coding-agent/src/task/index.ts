@@ -47,6 +47,12 @@ import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
 import { runSubprocess } from "./executor";
 import { AgentOutputManager } from "./output-manager";
 import { mapWithConcurrencyLimit, Semaphore } from "./parallel";
+import {
+  cleanupPendleIsolation,
+  ensurePendleIsolation,
+  isPendleAvailable,
+  pendleNote,
+} from "./pendle";
 import { renderResult, renderCall as renderTaskCall } from "./render";
 import { repairTaskParams } from "./repair-args";
 import { getTaskSimpleModeCapabilities, type TaskSimpleMode } from "./simple-mode";
@@ -721,6 +727,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		const isolationMode = this.session.settings.get("task.isolation.mode");
 		const isolationRequested = "isolated" in params ? params.isolated === true : false;
 		const isIsolated = isolationMode !== "none" && isolationRequested;
+		const isPendle = isolationMode === "pendle";
 		const mergeMode = this.session.settings.get("task.isolation.merge");
 		const commitStyle = this.session.settings.get("task.isolation.commits");
 		const maxConcurrency = this.session.settings.get("task.maxConcurrency");
@@ -851,7 +858,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 
 		let repoRoot: string | null = null;
 		let baseline: WorktreeBaseline | null = null;
-		if (isIsolated) {
+		if (isIsolated && !isPendle) {
 			try {
 				repoRoot = await getRepoRoot(this.session.cwd);
 				baseline = await captureBaseline(repoRoot);
@@ -1079,13 +1086,21 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				const taskStart = Date.now();
 				let isolationHandle: IsolationHandle | undefined;
 				try {
-					if (!repoRoot || !baseline) {
-						throw new Error("Isolated task execution not initialized.");
-					}
-					const taskBaseline = structuredClone(baseline);
+					let isolationDir: string;
 
-					isolationHandle = await ensureIsolation(repoRoot, task.id, preferredIsolationBackend);
-					const isolationDir = isolationHandle.mergedDir;
+					if (isPendle) {
+						// Pendle isolation: delegate to pendle task CLI
+						isolationHandle = await ensurePendleIsolation(task.id, this.session.cwd);
+						isolationDir = isolationHandle.mergedDir;
+					} else {
+						if (!repoRoot || !baseline) {
+							throw new Error("Isolated task execution not initialized.");
+						}
+						const taskBaseline = structuredClone(baseline);
+
+						isolationHandle = await ensureIsolation(repoRoot, task.id, preferredIsolationBackend);
+						isolationDir = isolationHandle.mergedDir;
+					}
 
 					const result = await runSubprocess({
 						cwd: this.session.cwd,
@@ -1203,7 +1218,15 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					};
 				} finally {
 					if (isolationHandle) {
-						await cleanupIsolation(isolationHandle);
+						if (isPendle) {
+							await cleanupPendleIsolation(
+								isolationHandle as IsolationHandle & { beadId?: string },
+								result?.exitCode ?? 1,
+								result?.error,
+							);
+						} else {
+							await cleanupIsolation(isolationHandle);
+						}
 					}
 				}
 			};
@@ -1270,7 +1293,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			let changesApplied: boolean | null = null;
 			let hadAnyChanges = false;
 			let mergedBranchesForNestedPatches: Set<string> | null = null;
-			if (isIsolated && repoRoot) {
+			if (isIsolated && !isPendle && repoRoot) {
 				try {
 					if (mergeMode === "branch") {
 						// Branch mode: merge task branches sequentially
@@ -1375,7 +1398,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			}
 
 			// Apply nested repo patches (separate from parent git)
-			if (isIsolated && repoRoot && (mergeMode === "branch" || changesApplied !== false)) {
+			if (isIsolated && !isPendle && repoRoot && (mergeMode === "branch" || changesApplied !== false)) {
 				const allNestedPatches = results
 					.filter(r => {
 						if (!r.nestedPatches || r.nestedPatches.length === 0 || r.exitCode !== 0 || r.aborted) {

@@ -2673,13 +2673,14 @@ export const SETTINGS_SCHEMA = {
 			"projfs",
 			"block-clone",
 			"rcopy",
+			"pendle",
 		] as const,
 		default: "none",
 		ui: {
 			tab: "tasks",
 			label: "Isolation Mode",
 			description:
-				'Isolation backend for subagents. "auto" lets the native PAL pick the best available backend (CoW-aware filesystems, then overlayfs/ProjFS, then a git worktree / recursive-copy fallback).',
+				'Isolation backend for subagents. "auto" lets the native PAL pick the best available backend (CoW-aware filesystems, then overlayfs/ProjFS, then a git worktree / recursive-copy fallback). "pendle" delegates to the pendle task CLI for bead-tracked sandboxes with full lifecycle management (requires pendle CLI installed).',
 			options: [
 				{ value: "none", label: "None", description: "No isolation" },
 				{ value: "auto", label: "Auto", description: "Let the PAL pick the best available backend" },
@@ -2702,6 +2703,11 @@ export const SETTINGS_SCHEMA = {
 					value: "rcopy",
 					label: "Recursive copy",
 					description: "git worktree if available, otherwise recursive copy",
+				},
+				{
+					value: "pendle",
+					label: "Pendle",
+					description: "Pendle bead-tracked sandbox (creates beads, tracks lifecycle, captures diffs)",
 				},
 			],
 		},
