@@ -721,7 +721,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		const sharedContext = contextEnabled ? context?.trim() : undefined;
 		const isolationMode = this.session.settings.get("task.isolation.mode");
 		const isolationRequested = "isolated" in params ? params.isolated === true : false;
-		const isIsolated = isolationMode !== "none" && isolationRequested;
+		const isIsolated = isolationMode !== "none" && (isolationRequested || isPendle);
 		const isPendle = isolationMode === "pendle";
 		const mergeMode = this.session.settings.get("task.isolation.merge");
 		const commitStyle = this.session.settings.get("task.isolation.commits");
@@ -1080,10 +1080,10 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 
 				const taskStart = Date.now();
 				let isolationHandle: IsolationHandle | undefined;
+				let isolationDir: string;
+				let taskBaseline: WorktreeBaseline | undefined;
+				let result: SingleResult | undefined;
 				try {
-					let isolationDir: string;
-					let taskBaseline: WorktreeBaseline | undefined;
-
 					if (isPendle) {
 						// Pendle isolation: delegate to pendle task CLI
 						isolationHandle = await ensurePendleIsolation(task.id, this.session.cwd);
@@ -1098,7 +1098,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						isolationDir = isolationHandle.mergedDir;
 					}
 
-					const result = await runSubprocess({
+					result = await runSubprocess({
 						cwd: this.session.cwd,
 						worktree: isolationDir,
 						agent: effectiveAgent,
@@ -1215,8 +1215,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				} finally {
 					if (isolationHandle) {
 						if (isPendle) {
-							process.stderr.write(`[pendle] CLEANUP: beadId=${(isolationHandle as any)?.beadId} exitCode=${result?.exitCode}\n`);
-							await cleanupPendleIsolation(
+							cleanupPendleIsolation(
 								isolationHandle as IsolationHandle & { beadId?: string },
 								result?.exitCode ?? 1,
 								result?.error,
