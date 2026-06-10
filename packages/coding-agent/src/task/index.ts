@@ -1215,6 +1215,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				} finally {
 					if (isolationHandle) {
 						if (isPendle) {
+							process.stderr.write(`[pendle] CLEANUP: beadId=${(isolationHandle as any)?.beadId} exitCode=${result?.exitCode}\n`);
 							await cleanupPendleIsolation(
 								isolationHandle as IsolationHandle & { beadId?: string },
 								result?.exitCode ?? 1,
