@@ -12,6 +12,9 @@
  * test/task/task-schema.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type AsyncJob, AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
@@ -438,5 +441,75 @@ describe("task spawn routing", () => {
 
 		gates.get("Fifth")!.resolve();
 		await Promise.all(jobs.map(job => job.promise));
+	});
+
+	it("routes a subagent through the fresh cached model order", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "omp-task-route-"));
+		const routePath = join(directory, "routes.json");
+		await writeFile(
+			routePath,
+			JSON.stringify({
+				version: 1,
+				expiresAt: new Date(Date.now() + 60_000).toISOString(),
+				agents: { task: ["deepseek/deepseek-v4-flash"] },
+			}),
+		);
+
+		try {
+			vi.spyOn(discoveryModule, "discoverAgents").mockResolvedValue({
+				agents: [{ ...taskAgent, model: ["mistral/devstral-latest", "deepseek/deepseek-v4-flash"] }],
+				projectAgentsDir: null,
+			});
+			const runSpy = vi.spyOn(executorModule, "runSubprocess").mockResolvedValue(makeResult("model-route"));
+			const tool = await TaskTool.create(
+				createSession({
+					settings: { "task.modelRoutingFile": routePath, "task.agentModelOverrides": { task: "" } },
+				}),
+			);
+
+			await tool.execute("tc-model-route", { agent: "task", task: "Route this task." } as TaskParams);
+
+			expect(runSpy.mock.calls[0]?.[0].modelOverride).toEqual([
+				"deepseek/deepseek-v4-flash",
+				"mistral/devstral-latest",
+			]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("does not apply an automatic route over an explicit agent model override", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "omp-task-route-"));
+		const routePath = join(directory, "routes.json");
+		await writeFile(
+			routePath,
+			JSON.stringify({
+				version: 1,
+				expiresAt: new Date(Date.now() + 60_000).toISOString(),
+				agents: { task: ["mistral/devstral-latest"] },
+			}),
+		);
+
+		try {
+			vi.spyOn(discoveryModule, "discoverAgents").mockResolvedValue({
+				agents: [{ ...taskAgent, model: ["deepseek/deepseek-v4-flash", "mistral/devstral-latest"] }],
+				projectAgentsDir: null,
+			});
+			const runSpy = vi.spyOn(executorModule, "runSubprocess").mockResolvedValue(makeResult("explicit-model"));
+			const tool = await TaskTool.create(
+				createSession({
+					settings: {
+						"task.modelRoutingFile": routePath,
+						"task.agentModelOverrides": { task: "deepseek/deepseek-v4-flash" },
+					},
+				}),
+			);
+
+			await tool.execute("tc-explicit-model", { agent: "task", task: "Honor the explicit model." } as TaskParams);
+
+			expect(runSpy.mock.calls[0]?.[0].modelOverride).toEqual(["deepseek/deepseek-v4-flash"]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
 	});
 });

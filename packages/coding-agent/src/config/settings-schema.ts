@@ -4278,6 +4278,11 @@ export const SETTINGS_SCHEMA = {
 		type: "record",
 		default: {} as Record<string, string>,
 	},
+	// Applies only to Task subagent launches; eval and vibe use their own model resolution.
+	"task.modelRoutingFile": {
+		type: "string",
+		default: "",
+	},
 	"task.agentPrewalk": {
 		type: "record",
 		default: {} as Record<string, string>,
