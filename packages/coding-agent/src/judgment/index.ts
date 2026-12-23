@@ -228,6 +228,25 @@ function cachedJudgeRoleChain(
 	}
 	const pool = roleCandidatePool("judge", settings, registry);
 	const roleChain = resolveRoleChain("judge", settings, pool);
+	// A configured judge role that resolves to nothing must not silently answer through a
+	// different model (or die later as a bare provider error): name the id in a configuration
+	// error. The restricted paths (no-judge/offline) resolve their own candidates downstream.
+	const configuredRole = settings.getModelRole("judge")?.trim();
+	if (configuredRole && !cfgNoJudge.get(settings) && !cfgOffline.get(settings)) {
+		const replaced = roleChain[0]?.replaces;
+		if (replaced !== undefined) {
+			throw new AIError.ConfigurationError(
+				`judgment: judge role "${replaced}" resolved to no model in the catalog; ` +
+					`"${formatModelStringWithRouting(roleChain[0]!.model)}" would answer instead — ` +
+					`fix the judge role id or add the model to the catalog`,
+			);
+		}
+		if (roleChain.length === 0) {
+			throw new AIError.ConfigurationError(
+				`judgment: judge role "${configuredRole}" resolved to no model in the catalog`,
+			);
+		}
+	}
 	const list = textJudgeRoleChain(roleChain);
 	const entry = {
 		settings,

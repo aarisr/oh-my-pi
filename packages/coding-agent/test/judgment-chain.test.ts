@@ -362,9 +362,7 @@ describe("ChainJudge", () => {
 			"retry.fallbackChains": { "typesafe/*": [ref(ONLINE)] },
 		});
 		const registry = makeRegistry([JEV_PREVIEW, ONLINE], KEYS);
-		const { urls } = mockFetch(url =>
-			url === TYPESAFE_URL ? new Response("rejected", { status: 404 }) : undefined,
-		);
+		const { urls } = mockFetch(url => (url === TYPESAFE_URL ? new Response("rejected", { status: 404 }) : undefined));
 		mockChat(() => "level: high");
 		const chain = new ChainJudge({ settings, registry, purpose: "test" });
 
@@ -372,6 +370,40 @@ describe("ChainJudge", () => {
 
 		expect(result.answers.level.choice).toBe("high");
 		expect(urls).toEqual([TYPESAFE_URL]);
+	});
+
+	it("surfaces an unresolvable judge role id as a configuration error naming the model that would answer", async () => {
+		const settings = Settings.isolated({
+			modelRoles: { judge: "typesafe/jev-retired" },
+			"retry.fallbackChains": { judge: [ref(JEV_PREVIEW)] },
+		});
+		const registry = makeRegistry([JEV_PREVIEW], KEYS);
+		mockFetch();
+		const chain = new ChainJudge({ settings, registry, purpose: "test" });
+
+		const error = await chain.judge(LEVEL_REQUEST).then(
+			() => undefined,
+			rejected => rejected as Error,
+		);
+
+		expect(error?.name).toBe("ConfigurationError");
+		expect(error?.message).toContain("typesafe/jev-retired");
+		expect(error?.message).toContain(JEV_PREVIEW.id);
+	});
+
+	it("surfaces a judge role with no resolvable candidate as a configuration error naming it", async () => {
+		const settings = Settings.isolated({ modelRoles: { judge: "typesafe/jev-retired" } });
+		const registry = makeRegistry([JEV_PREVIEW], KEYS);
+		mockFetch();
+		const chain = new ChainJudge({ settings, registry, purpose: "test" });
+
+		const error = await chain.judge(LEVEL_REQUEST).then(
+			() => undefined,
+			rejected => rejected as Error,
+		);
+
+		expect(error?.name).toBe("ConfigurationError");
+		expect(error?.message).toContain("typesafe/jev-retired");
 	});
 
 	it("never degrades a native lead to a prompted model, and keeps the native gate on the judge role", async () => {
