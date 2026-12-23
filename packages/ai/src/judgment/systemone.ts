@@ -153,7 +153,12 @@ function wireQuestions(questions: Questions): Record<string, WireQuestion> {
 /** A System One dialect posting the verbatim request to `path` under the base URL with the key as bearer. */
 function systemOneWire(path: string): JudgmentWire {
 	return {
-		target: (baseUrl, _model, key) => ({ url: `${baseUrl}${path}`, token: key }),
+		target: (baseUrl, _model, key) => ({
+			// A catalog base URL may already carry the API version prefix; posting the
+			// versioned route beneath it would double the prefix and 404.
+			url: baseUrl.endsWith("/v1") && path.startsWith("/v1/") ? `${baseUrl}${path.slice(3)}` : `${baseUrl}${path}`,
+			token: key,
+		}),
 		encode: (request, model) => ({ state: request.state, model, questions: wireQuestions(request.questions) }),
 		decode: decodeSystemOne,
 	};

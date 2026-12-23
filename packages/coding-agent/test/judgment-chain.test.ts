@@ -345,6 +345,17 @@ describe("ChainJudge", () => {
 		expect(urls).toEqual([TYPESAFE_URL]);
 	});
 
+	it("posts the System One route once when the catalog base URL already carries /v1", async () => {
+		const JEV_V1 = { ...JEV_PREVIEW, baseUrl: "https://judge.example.test/v1" } as Model<Api>;
+		const { judge } = setup([JEV_V1]);
+		const { urls } = mockFetch();
+
+		const result = await judge().judge(LEVEL_REQUEST);
+
+		expect(result.answers.level.choice).toBe("high");
+		expect(urls).toEqual(["https://judge.example.test/v1/systemone"]);
+	});
+
 	it("never degrades a native lead to a prompted model, and keeps the native gate on the judge role", async () => {
 		const { settings, registry, judge } = setup([LOCAL, ONLINE], [LOCAL, ONLINE, OPENROUTER_JEV]);
 		const { urls } = mockFetch(() => new Response("rejected", { status: 400 }));
