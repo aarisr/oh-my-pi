@@ -73,6 +73,12 @@ import type { Settings } from "../config/settings";
 import type { CostGateApi } from "../session/cost-gate";
 import type { JudgmentRecord, JudgmentRecordAnswer } from "../session/session-entries";
 import { isModelUsageLedger, type ModelUsageLedger } from "../session/model-usage-journal";
+import { cfgRetryFallbackChains } from "../session/settings";
+import {
+	type RetryFallbackResolutionContext,
+	findRetryFallbackCandidates,
+	resolveRetryFallbackChainKey,
+} from "../session/retry-fallback-chains";
 import { getTinyLocalModelSpec } from "../tiny/models";
 import localPromptTemplate from "../prompts/system/judgment-local.md" with { type: "text" };
 import { tinyModelClient } from "../tiny/title-client";
@@ -222,12 +228,13 @@ function cachedJudgeRoleChain(
 	}
 	const pool = roleCandidatePool("judge", settings, registry);
 	const roleChain = resolveRoleChain("judge", settings, pool);
+	const list = textJudgeRoleChain(roleChain);
 	const entry = {
 		settings,
 		revision,
 		pool,
 		roleChain,
-		list: textJudgeRoleChain(roleChain),
+		list: [...list, ...configuredFallbackCandidates(roleChain, list, settings, pool)],
 		expiresAt: now + CANDIDATE_TTL_MS,
 	};
 	registry[kRoleChain] = entry;
@@ -298,6 +305,60 @@ function textJudgeRoleChain(chain: RoleChainCandidate[]): RoleChainCandidate[] {
 	const firstNative = chain.findIndex(candidate => kindOf(candidate) === "native");
 	if (firstNative < 0) return chain;
 	return chain.filter((candidate, index) => index < firstNative || kindOf(candidate) === "native");
+}
+
+/**
+ * Append the configured `retry.fallbackChains` entries that apply to the judge role's candidates,
+ * keyed by their model (an exact `provider/id` or a `provider/*` wildcard): a chain the operator
+ * configured for a failing judge model walks even past the native-only tail, because an explicit
+ * chain is the operator's stated fallback, not an automatic degradation. Entries that resolve to
+ * no judge candidate are logged, never dropped silently.
+ */
+function configuredFallbackCandidates(
+	roleChain: RoleChainCandidate[],
+	list: RoleChainCandidate[],
+	settings: Settings,
+	pool: Model[],
+): RoleChainCandidate[] {
+	const chains = cfgRetryFallbackChains.get(settings);
+	if (Object.keys(chains).length === 0) return [];
+	const context: RetryFallbackResolutionContext = {
+		chains,
+		getModelRole: name => settings.getModelRole(name),
+		modelLookup: {
+			find: (provider, id) => pool.find(model => model.provider === provider && model.id === id),
+			hasProvider: provider => pool.some(model => model.provider === provider),
+		},
+	};
+	const seen = new Set(list.map(candidate => formatModelStringWithRouting(candidate.model)));
+	const out: RoleChainCandidate[] = [];
+	for (const candidate of roleChain) {
+		const selector = formatModelStringWithRouting(candidate.model);
+		const chainKey = resolveRetryFallbackChainKey(context, selector, candidate.model, "judge");
+		// The role's own chain key already expanded into the role chain.
+		if (!chainKey || chainKey === "judge") continue;
+		for (const entry of findRetryFallbackCandidates(context, chainKey, selector, candidate.model, {
+			allowMissingPrimary: true,
+		})) {
+			const resolved = resolveModelRoleValue(entry.raw, pool, { settings });
+			if (!resolved.model) {
+				logger.warn("judgment fallback chain entry skipped; no judge candidate matches it", {
+					chainKey,
+					selector: entry.raw,
+				});
+				continue;
+			}
+			const identity = formatModelStringWithRouting(resolved.model);
+			if (seen.has(identity)) continue;
+			seen.add(identity);
+			out.push(
+				resolved.thinkingLevel !== undefined
+					? { model: resolved.model, explicit: false, thinkingLevel: resolved.thinkingLevel }
+					: { model: resolved.model, explicit: false },
+			);
+		}
+	}
+	return out;
 }
 
 /**
@@ -881,10 +942,10 @@ export class ChainJudge implements Judge {
 			return new TextJudge(new LocalTextBackend(model.id, attempt => this.#report(attempt)));
 		}
 		if (!(await this.#deps.registry.getApiKey(model, this.#deps.sessionId, { signal }))) return undefined;
-		const apiKey = this.#deps.registry.resolver(model, this.#deps.sessionId);
+		const resolvedApiKey = this.#deps.registry.resolver(model, this.#deps.sessionId);
 		if (isJudgmentApi(model.api)) {
 			const headers = await this.#deps.registry.resolveModelHeaders(model, signal);
-			const judge = createNativeJudge(model, { apiKey, headers });
+			const judge = createNativeJudge(model, { apiKey: resolvedApiKey, headers });
 			const registry = this.#deps.registry;
 			return withCandidateSignal(
 				nativeJudge(
@@ -900,7 +961,7 @@ export class ChainJudge implements Judge {
 		// Resolve metadata after getApiKey so the session-sticky credential is recorded first.
 		const metadata = this.#deps.metadataResolver?.(model.provider);
 		const backend = chatTextBackend(model, {
-			apiKey,
+			apiKey: resolvedApiKey,
 			sessionId: this.#deps.sessionId,
 			metadata,
 			// Sole attribution point for prompted judgments: TextJudge's result.usage

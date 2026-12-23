@@ -356,6 +356,24 @@ describe("ChainJudge", () => {
 		expect(urls).toEqual(["https://judge.example.test/v1/systemone"]);
 	});
 
+	it("walks a configured provider-wide fallback chain when a native judge candidate fails", async () => {
+		const settings = Settings.isolated({
+			modelRoles: { judge: ref(JEV_PREVIEW) },
+			"retry.fallbackChains": { "typesafe/*": [ref(ONLINE)] },
+		});
+		const registry = makeRegistry([JEV_PREVIEW, ONLINE], KEYS);
+		const { urls } = mockFetch(url =>
+			url === TYPESAFE_URL ? new Response("rejected", { status: 404 }) : undefined,
+		);
+		mockChat(() => "level: high");
+		const chain = new ChainJudge({ settings, registry, purpose: "test" });
+
+		const result = await chain.judge(LEVEL_REQUEST);
+
+		expect(result.answers.level.choice).toBe("high");
+		expect(urls).toEqual([TYPESAFE_URL]);
+	});
+
 	it("never degrades a native lead to a prompted model, and keeps the native gate on the judge role", async () => {
 		const { settings, registry, judge } = setup([LOCAL, ONLINE], [LOCAL, ONLINE, OPENROUTER_JEV]);
 		const { urls } = mockFetch(() => new Response("rejected", { status: 400 }));
